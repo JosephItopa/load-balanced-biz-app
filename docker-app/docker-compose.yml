@@ -1,9 +1,9 @@
-version: '3.3'
-
 services:
   web:
     image: nginx:alpine
+    container_name: business-web
+    restart: always
     ports:
       - "8080:80"
     volumes:
-      - ./index.html:/usr/share/nginx/html/index.html:ro
+      - ./:/usr/share/nginx/html:ro

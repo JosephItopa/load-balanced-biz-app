@@ -1,5 +1,7 @@
 ---
-# Install Docker on web servers
+# ==========================================
+# CONFIGURE WEB SERVERS
+# ==========================================
 - name: Configure Web Servers
   hosts: webservers
   become: yes
@@ -8,14 +10,19 @@
     - name: Update apt cache
       apt:
         update_cache: yes
+        cache_valid_time: 3600
 
-    - name: Install Docker (EOL-safe method)
+    - name: Remove legacy Docker Compose
+      apt:
+        name: docker-compose
+        state: absent
+
+    - name: Install Docker
       apt:
         name:
           - docker.io
-          - docker-compose
+          - curl
         state: present
-        update_cache: yes
 
     - name: Start Docker Service
       systemd:
@@ -29,18 +36,36 @@
         groups: docker
         append: yes
 
-    - name: Install Docker Compose
-      get_url:
-        url: https://github.com/docker/compose/releases/download/v2.23.0/docker-compose-linux-x86_64
-        dest: /usr/local/bin/docker-compose
+    # Install Docker Compose V2 plugin
+    - name: Create Docker CLI plugins directory
+      file:
+        path: /usr/local/lib/docker/cli-plugins
+        state: directory
         mode: '0755'
 
+    - name: Install latest Docker Compose plugin
+      get_url:
+        url: https://github.com/docker/compose/releases/latest/download/docker-compose-linux-x86_64
+        dest: /usr/local/lib/docker/cli-plugins/docker-compose
+        mode: '0755'
+
+    - name: Verify Docker Compose installation
+      command: docker compose version
+      register: compose_version
+      changed_when: false
+
+    - name: Display Docker Compose version
+      debug:
+        var: compose_version.stdout
+
+    # Application directory
     - name: Create app directory
       file:
         path: /home/vagrant/app
         state: directory
         owner: vagrant
         group: vagrant
+        mode: '0755'
 
     - name: Copy docker-compose file
       copy:
@@ -51,27 +76,41 @@
 
     - name: Copy web content
       copy:
-        src: ../docker-app/index.html
-        dest: /home/vagrant/app/index.html
+        src: ../docker-app/
+        dest: /home/vagrant/app/
         owner: vagrant
         group: vagrant
+        mode: preserve
+        directory_mode: '0755'
 
+    # Start application
     - name: Start application
-      command: docker-compose up -d
+      command: docker compose up -d
       args:
         chdir: /home/vagrant/app
+      register: app_status
 
-# Configure load balancer
+    - name: Display application status
+      debug:
+        var: app_status.stdout
+
+
+# ==========================================
+# CONFIGURE LOAD BALANCER
+# ==========================================
 - name: Configure Load Balancer
   hosts: loadbalancer
   become: yes
 
   tasks:
+    - name: Update apt cache
+      apt:
+        update_cache: yes
+
     - name: Install Nginx
       apt:
         name: nginx
         state: present
-        update_cache: yes
 
     - name: Configure Nginx as a load balancer
       copy:
@@ -88,9 +127,12 @@
                   proxy_pass http://backend;
                   proxy_set_header Host $host;
                   proxy_set_header X-Real-IP $remote_addr;
+                  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+                  proxy_set_header X-Forwarded-Proto $scheme;
               }
           }
         dest: /etc/nginx/sites-available/loadbalancer
+        mode: '0644'
 
     - name: Enable load balancer config
       file:
@@ -111,3 +153,4 @@
       service:
         name: nginx
         state: restarted
+        enabled: yes
